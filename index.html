@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>生態—演化耦合動力學 Eco-Evolutionary Dynamics</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#10101c;color:#ececf6}
+header{padding:20px;background:linear-gradient(135deg,#2a2350,#5b2a6e)}h1{margin:0;font-size:1.5rem}header p{opacity:.9;line-height:1.6}
+main{max-width:1180px;margin:auto;padding:14px;display:grid;gap:14px}@media(min-width:900px){main{grid-template-columns:340px 1fr}}
+.card{background:#1a1a2c;border:1px solid #3d3d63;border-radius:14px;padding:16px}label{display:block;margin:9px 0 3px;font-size:.92rem}
+input[type=range]{width:100%}select,button{width:100%;padding:10px;border-radius:9px;border:1px solid #5a5a96;background:#26264a;color:#fff;margin:5px 0}
+button{cursor:pointer;background:#6d3fa0;font-weight:700}button.alt{background:#2e2e52}.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+canvas{width:100%;height:auto;background:#0c0c18;border-radius:10px}.stat{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat div{background:#12122a;padding:10px;border-radius:9px}.stat b{font-size:1.2rem;color:#d8a7ff;display:block}
+small,.note{opacity:.87;line-height:1.6}footer{padding:18px;text-align:center;opacity:.8;font-size:.88rem;line-height:1.7}
+.badge{display:inline-block;background:#f4c95d;color:#222;padding:2px 8px;border-radius:99px;font-size:.8rem;font-weight:700}
+</style></head><body>
+<header><h1>🦊 生態—演化耦合動力學</h1><p>Eco-Evolutionary Dynamics — 教學模型：獵物防禦性狀 z 在生態時間尺度上演化，與捕食者—獵物族群耦合，產生 eco-evo cycles。性狀平均與變異數（定量遺傳）同步積分，含 stiff 區間自適應步長。</p></header>
+<main>
+<section class="card">
+<label>情境範例（示意）</label>
+<select id="preset"><option value="cycles">生態—演化循環</option><option value="noevo">無演化（對照，固定 z）</option><option value="escalation">防禦升級→捕食者衰退</option><option value="calm">穩定共存</option></select>
+<label>獵物內稟增長 r₀ <span id="r0V"></span></label><input id="r0" type="range" min="0.2" max="3" step="0.05" value="1.4">
+<label>防禦成本 c（r=r₀−c·z²）<span id="cV"></span></label><input id="c" type="range" min="0" max="1" step="0.02" value="0.18">
+<label>基礎攻擊率 a₀ <span id="a0V"></span></label><input id="a0" type="range" min="0.1" max="3" step="0.05" value="1.1">
+<label>防禦效能 k（a=a₀e<sup>−kz</sup>）<span id="kV"></span></label><input id="k" type="range" min="0" max="3" step="0.05" value="1.1">
+<label>捕食者死亡率 m <span id="mV"></span></label><input id="m" type="range" min="0.05" max="1.5" step="0.02" value="0.45">
+<label>遺傳變異 V（演化速度）<span id="VV"></span></label><input id="V" type="range" min="0" max="1.5" step="0.02" value="0.45">
+<label>突變輸入 μ（維持變異）<span id="muV"></span></label><input id="mu" type="range" min="0" max="0.2" step="0.005" value="0.02">
+<label><input type="checkbox" id="evolve" checked style="width:auto"> 允許性狀演化</label>
+<div class="row"><button id="runBtn">▶ 運行</button><button id="resetBtn" class="alt">↺ 重置</button></div>
+<button id="fastBtn" class="alt">⏩ 快轉 200 時間單位</button>
+<p class="note">dN/dt=N(r₀−cz²−qN)−a(z)NP/(1+a(z)hN)<br>dP/dt=P(e·a(z)N/(1+a(z)hN)−m)<br>dz/dt=V·∂lnW/∂z=V(−2cz+k·aP/(1+ahN)²)<br>dV/dt=μ−(2c+κ)V²（選擇侵蝕變異，κ 為捕食曲率近似）</p>
+</section>
+<section class="card">
+<canvas id="ts" width="760" height="340" aria-label="族群與性狀時間序列"></canvas>
+<p><span class="badge">教學模型／示意參數</span> <small>綠＝獵物 N，紅＝捕食者 P，紫＝防禦性狀 z（放大顯示）。觀察 z 上升時 P 崩落、z 隨成本回落、P 再反彈的相位關係。</small></p>
+<div class="stat"><div>獵物 N<b id="sN">–</b></div><div>捕食者 P<b id="sP">–</b></div><div>性狀 z<b id="sZ">–</b></div>
+<div>變異 V<b id="sV">–</b></div><div>時間 t<b id="sT">0</b></div><div>攻擊率 a(z)<b id="sA">–</b></div></div>
+<canvas id="phase" width="760" height="260" aria-label="N-P 相平面"></canvas>
+<p id="regime" class="note"></p>
+</section></main>
+<footer>免責聲明：本網站為非營利教育用途之教學模型／示意模擬，方程式與參數為範例簡化，不代表任何真實物種的族群預測；實際生態管理請諮詢專業人士與實測資料。</footer>
+<script>
+"use strict";
+const DEF={r0:1.4,c:0.18,a0:1.1,k:1.1,m:0.45,V0:0.45,mu:0.02,q:0.25,h:0.25,eff:0.6,evolve:true};
+let params=Object.assign({},DEF);
+let state={N:2.2,P:0.7,z:0.2,V:0.45,t:0},traj=[],running=false,raf=null;
+function attack(z,p){return p.a0*Math.exp(-p.k*z);}
+function growth(z,p){return p.r0-p.c*z*z;}
+function fitnessGradient(s,p){const a=attack(s.z,p),den=1+a*p.h*s.N;
+ return -2*p.c*s.z + p.k*a*s.P/(den*den);}
+function derivatives(s,p){
+ const a=attack(s.z,p),den=1+a*p.h*s.N,pred=a*s.N*s.P/den;
+ const dN=s.N*(growth(s.z,p)-p.q*s.N)-pred;
+ const dP=s.P*(p.eff*a*s.N/den-p.m);
+ let dz=0,dV=0;
+ if(p.evolve){dz=s.V*fitnessGradient(s,p);
+  const kappa=p.k*p.k*a*s.P/Math.pow(den,3); // curvature approx (teaching)
+  dV=p.mu-(2*p.c+kappa)*s.V*s.V;}
+ return {N:dN,P:dP,z:dz,V:dV};}
+function rk4Step(s,p,dt){
+ const add=(s0,d,f)=>({N:s0.N+f*d.N,P:s0.P+f*d.P,z:s0.z+f*d.z,V:Math.max(0,s0.V+f*d.V),t:s0.t});
+ const k1=derivatives(s,p),k2=derivatives(add(s,k1,dt/2),p),
+       k3=derivatives(add(s,k2,dt/2),p),k4=derivatives(add(s,k3,dt),p);
+ const out={t:s.t+dt};
+ ["N","P","z","V"].forEach(key=>out[key]=s[key]+dt/6*(k1[key]+2*k2[key]+2*k3[key]+k4[key]));
+ out.N=Math.max(0,out.N);out.P=Math.max(0,out.P);
+ out.z=Math.min(4,Math.max(-1,out.z));out.V=Math.min(3,Math.max(0,out.V));
+ if(out.N<1e-9)out.N=0;if(out.P<1e-9)out.P=0;
+ return out;}
+// adaptive: halve step when relative change is large (stiff regime switching)
+function adaptiveStep(s,p,dt){
+ let cur=s,remaining=dt,guard=0;
+ while(remaining>1e-12&&guard++<200){
+  let h=remaining,next=rk4Step(cur,p,h);
+  const rel=Math.max(Math.abs(next.N-cur.N)/(0.1+cur.N),Math.abs(next.P-cur.P)/(0.1+cur.P),
+                     Math.abs(next.z-cur.z)/0.5);
+  while(rel>0.35&&h>1e-4){h/=2;next=rk4Step(cur,p,h);
+   const r2=Math.max(Math.abs(next.N-cur.N)/(0.1+cur.N),Math.abs(next.P-cur.P)/(0.1+cur.P));
+   if(r2<=0.35)break;}
+  cur=next;remaining-=h;}
+ return cur;}
+function simulate(p,s0,T,dt){
+ dt=dt||0.02;let s=Object.assign({},s0);const out=[Object.assign({},s)];
+ const n=Math.round(T/dt);
+ for(let i=0;i<n;i++){s=adaptiveStep(s,p,dt);if(i%5===0)out.push(Object.assign({},s));}
+ out.push(Object.assign({},s));return out;}
+// prey-only equilibrium at fixed z: N*=(r0-cz^2)/q if positive
+function preyOnlyEquilibrium(z,p){const r=growth(z,p);return r>0?r/p.q:0;}
+// predator break-even prey density: eff*a*N/(1+ahN)=m => N=m/(a(eff-m h))
+function predatorBreakEven(z,p){const a=attack(z,p),den=a*(p.eff-p.m*p.h);return den>0?p.m/den:Infinity;}
+// trait optimum given P,N: solve gradient=0 by bisection on z in [-1,4]
+function traitOptimum(N,P,p){
+ const g=z=>fitnessGradient({N,P,z,V:1},p);
+ let lo=-1,hi=4;if(g(lo)<0)return lo;if(g(hi)>0)return hi;
+ for(let i=0;i<80;i++){const mid=(lo+hi)/2;if(g(mid)>0)lo=mid;else hi=mid;}
+ return (lo+hi)/2;}
+const PRESETS={
+ cycles:{p:{r0:1.4,c:0.18,a0:1.1,k:1.1,m:0.45,V0:0.45,mu:0.02,evolve:true},s:{N:2.2,P:0.7,z:0.2}},
+ noevo:{p:{r0:1.4,c:0.18,a0:1.1,k:1.1,m:0.45,V0:0.45,mu:0.02,evolve:false},s:{N:2.2,P:0.7,z:0.2}},
+ escalation:{p:{r0:1.8,c:0.05,a0:1.4,k:1.6,m:0.6,V0:0.9,mu:0.04,evolve:true},s:{N:2.5,P:0.9,z:0}},
+ calm:{p:{r0:0.9,c:0.35,a0:0.7,k:0.8,m:0.35,V0:0.25,mu:0.01,evolve:true},s:{N:1.8,P:0.5,z:0.3}}};
+const $=id=>document.getElementById(id);
+function readUI(){["r0","c","a0","k","m","mu"].forEach(key=>{params[key]=parseFloat($(key).value);$(key+"V").textContent=params[key].toFixed(2);});
+ params.V0=parseFloat($("V").value);$("VV").textContent=params.V0.toFixed(2);
+ params.evolve=$("evolve").checked;}
+function applyPreset(name){const pr=PRESETS[name];if(!pr)return;
+ params=Object.assign({},DEF,pr.p);
+ ["r0","c","a0","k","m","mu"].forEach(key=>$(key).value=params[key]);
+ $("V").value=params.V0;$("evolve").checked=params.evolve;
+ state={N:pr.s.N,P:pr.s.P,z:pr.s.z,V:params.V0,t:0};traj=[Object.assign({},state)];readUI();draw();}
+function draw(){
+ const cv=$("ts");let ctx;try{ctx=cv.getContext("2d")}catch(e){}if(!ctx)return;
+ const W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+ const series=[["N","#4ade80",1],["P","#f87171",1],["z","#c084fc",2.2]];
+ const maxV=Math.max(3,...traj.map(s=>Math.max(s.N,s.P)));
+ series.forEach(([key,col,sc])=>{ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();
+  traj.forEach((s,i)=>{const px=traj.length>1?i/(traj.length-1)*W:0;
+   const py=H-10-Math.max(0,s[key]*sc)/maxV*(H-30);i?ctx.lineTo(px,py):ctx.moveTo(px,py);});ctx.stroke();});
+ ctx.font="13px sans-serif";ctx.fillStyle="#4ade80";ctx.fillText("獵物 N",10,18);
+ ctx.fillStyle="#f87171";ctx.fillText("捕食者 P",80,18);ctx.fillStyle="#c084fc";ctx.fillText("防禦 z×2.2",160,18);
+ const ph=$("phase");let c2;try{c2=ph.getContext("2d")}catch(e){}
+ if(c2){c2.clearRect(0,0,ph.width,ph.height);c2.strokeStyle="rgba(200,180,255,.8)";c2.lineWidth=1.6;c2.beginPath();
+  traj.forEach((s,i)=>{const px=20+s.N/maxV*(ph.width-40),py=ph.height-16-Math.max(0,s.P)/maxV*(ph.height-32);
+   i?c2.lineTo(px,py):c2.moveTo(px,py);});c2.stroke();
+  c2.fillStyle="#ddd";c2.font="12px sans-serif";c2.fillText("相平面：x=N，y=P",10,16);}
+ $("sN").textContent=state.N.toFixed(3);$("sP").textContent=state.P.toFixed(3);
+ $("sZ").textContent=state.z.toFixed(3);$("sV").textContent=state.V.toFixed(3);
+ $("sT").textContent=state.t.toFixed(1);$("sA").textContent=attack(state.z,params).toFixed(3);
+ const be=predatorBreakEven(state.z,params);
+ $("regime").textContent=!params.evolve?"對照模式：z 固定，僅生態動力學（可能趨向平衡或經典循環）。"
+  :state.P<0.01?"捕食者近乎消失：防禦成本使 z 將回落（演化救援的反面——性狀放鬆）。"
+  :"目前 z 下捕食者損益平衡獵物密度 N†="+be.toFixed(3)+"；性狀最適 z*≈"+traitOptimum(state.N,state.P,params).toFixed(3)+"（給定當下 N、P）。";}
+function advance(T){readUI();const dt=0.02,n=Math.round(T/dt);
+ for(let i=0;i<n;i++){state=adaptiveStep(state,params,dt);
+  if(i%4===0){traj.push(Object.assign({},state));if(traj.length>900)traj.shift();}}
+ traj.push(Object.assign({},state));draw();}
+function init(){applyPreset("cycles");
+ ["r0","c","a0","k","m","mu","V","evolve"].forEach(id=>$(id).addEventListener("input",()=>{readUI();draw();}));
+ $("preset").addEventListener("change",e=>applyPreset(e.target.value));
+ $("resetBtn").addEventListener("click",()=>applyPreset($("preset").value));
+ $("fastBtn").addEventListener("click",()=>advance(200));
+ $("runBtn").addEventListener("click",()=>{running=!running;$("runBtn").textContent=running?"⏸ 暫停":"▶ 運行";
+  if(running){const loop=()=>{if(!running)return;advance(0.6);
+    raf=(typeof requestAnimationFrame==="function")?requestAnimationFrame(loop):setTimeout(loop,50);};loop();}
+  else if(raf&&typeof cancelAnimationFrame==="function")cancelAnimationFrame(raf);});}
+window.__app={get params(){return params},get state(){return state},get traj(){return traj},
+ derivatives,rk4Step,adaptiveStep,simulate,attack,growth,fitnessGradient,
+ preyOnlyEquilibrium,predatorBreakEven,traitOptimum,applyPreset,advance,PRESETS,DEF};
+if(document.getElementById("ts"))init();else document.addEventListener("DOMContentLoaded",init);
+</script></body></html>
